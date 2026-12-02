@@ -81,6 +81,7 @@ int  g_grupoOrigemDica  = 0;
 char g_conteudoDica[64] = "";
 bool g_dicaJaEnviada = false;
 
+void draw_dica_g5(const char* hintPayload);
 
 int lerAnguloGazua(int pinPotenciometro, int &maxAdcRef) {
   long soma = 0;
@@ -158,6 +159,14 @@ void desenharTimerHUD() {
 }
 
 void exibirTelaMensagem(const char* titulo, const char* subtitulo, uint16_t corBorda, bool mostrarReiniciar) {
+
+  if (!mostrarReiniciar && g_grupoOrigemDica == 5 && g_conteudoDica[0] != '\0') {
+    draw_dica_g5(g_conteudoDica);
+    desenharVidasHUD(); 
+    desenharTimerHUD();
+    return;
+  }
+
   tft.fillRect(15, 25, 210, 85, ST77XX_BLACK);
   tft.drawRect(15, 25, 210, 85, corBorda);
   tft.drawRect(17, 27, 206, 81, ST77XX_WHITE);
@@ -423,6 +432,68 @@ bool inicializarConexaoMQTT() {
   return false;
 }
 
+void draw_dica_g5(const char* hintPayload) {
+    constexpr int HINT_RADAR_CX = 90;
+    constexpr int HINT_RADAR_CY = 67;
+    constexpr int HINT_RADAR_R = 60;
+
+    constexpr int TARGET_RADIUS = 3;
+    constexpr uint16_t COR_DARKGREY = 0x7BEF;
+
+    tft.fillScreen(ST77XX_BLACK);
+    tft.setTextSize(1);
+    tft.setTextColor(ST77XX_YELLOW, ST77XX_BLACK);
+    tft.setCursor(72, 4);
+    tft.print("DICA DO RADAR G5");
+    tft.drawCircle(HINT_RADAR_CX, HINT_RADAR_CY, HINT_RADAR_R, ST77XX_WHITE);
+    tft.drawLine(HINT_RADAR_CX - HINT_RADAR_R, HINT_RADAR_CY,
+                     HINT_RADAR_CX + HINT_RADAR_R, HINT_RADAR_CY, COR_DARKGREY);
+    tft.drawLine(HINT_RADAR_CX, HINT_RADAR_CY - HINT_RADAR_R,
+                     HINT_RADAR_CX, HINT_RADAR_CY + HINT_RADAR_R, COR_DARKGREY);
+    tft.fillCircle(HINT_RADAR_CX, HINT_RADAR_CY, 3, ST77XX_CYAN);
+
+    char payload[64];
+    strncpy(payload, hintPayload, sizeof(payload) - 1);
+    payload[sizeof(payload) - 1] = '\0';
+    char* save = nullptr;
+    char* token = strtok_r(payload, "|", &save);  
+    if (token == nullptr || strcmp(token, "R1") != 0) {
+      tft.setTextColor(ST77XX_RED, ST77XX_BLACK);
+      tft.setCursor(60, 62);
+      tft.print("DICA G5 INDISPONIVEL");
+      return;
+    }
+
+    while ((token = strtok_r(nullptr, "|", &save)) != nullptr) {
+        if (strlen(token) != 6 || token[0] < '0' || token[0] > '9' ||
+            (token[1] != 'E' && token[1] != 'A') ||
+            token[2] < '0' || token[2] > '9' || token[3] < '0' || token[3] > '9' ||
+            token[4] < '0' || token[4] > '9' || token[5] < '0' || token[5] > '9') continue;
+
+        const int xPercent = (token[2] - '0') * 10 + token[3] - '0';
+        const int yPercent = (token[4] - '0') * 10 + token[5] - '0';
+        const int x = HINT_RADAR_CX - HINT_RADAR_R + (xPercent * 2 * HINT_RADAR_R) / 99;
+        const int y = HINT_RADAR_CY - HINT_RADAR_R + (yPercent * 2 * HINT_RADAR_R) / 99;
+        if (token[1] == 'E') {
+            tft.drawCircle(x, y, TARGET_RADIUS, ST77XX_RED);
+            tft.drawPixel(x, y, ST77XX_RED);
+        } else {
+            tft.fillCircle(x, y, TARGET_RADIUS, ST77XX_CYAN);
+        }
+    }
+
+      tft.setTextSize(1);
+      tft.drawCircle(10, 127, 3, ST77XX_RED);
+      tft.setTextColor(COR_DARKGREY, ST77XX_BLACK);
+      tft.setCursor(18, 124);
+      tft.print("INIMIGO");
+
+      tft.fillCircle(172, 127, 3, ST77XX_CYAN);
+      tft.setTextColor(ST77XX_CYAN, ST77XX_BLACK);
+      tft.setCursor(180, 124);
+      tft.print("ALIADO");
+}
+
 
 void executarModoMQTT() {
   if (!client.connected() || WiFi.status() != WL_CONNECTED) {
@@ -448,7 +519,7 @@ void executarModoMQTT() {
     int limiteSuperior = (anguloResposta + 40 > 180) ? 180: anguloResposta + 40;
 
     char mensagem[64];
-    snprintf(mensagem, sizeof(mensagem), "Angulo da Resposta do modulo " MODULO_ID ": %d a %d", limiteInferior, limiteSuperior);
+    snprintf(mensagem, sizeof(mensagem), "%d a %d", limiteInferior, limiteSuperior);
 
     client.publish("jogo/modulo/" MODULO_ID "/dica", mensagem);
   }
@@ -458,7 +529,6 @@ void executarModoMQTT() {
     if (g_atualizarTelaMQTT) {
       g_atualizarTelaMQTT = false;
       tft.fillRect(0, 24, 240, 111, ST77XX_BLACK);
-
       if (g_jaResolvidoMQTT) {
         exibirTelaMensagem("LOCK OPENED!", "AGUARDANDO EQUIPE...", ST77XX_GREEN, false);
       } else if (!g_jogoRodandoMQTT) {
